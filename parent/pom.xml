@@ -26,6 +26,7 @@
         <module>../findMissingNumberInAnOrderedArray</module>
         <module>../copyRandomList</module>
         <module>../Q1-ArrayConcatenation</module>
+        <module>../Q2-ArrayRearrangement</module>
     </modules>
 
     <properties>
