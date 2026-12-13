@@ -7,6 +7,7 @@ public enum Complexity {
 
     CONSTANT("O(1)"),
     LOGARITHMIC("O(logN)"),
+    SQUARE_ROOT("O(√N)"),
     LINEAR("O(N)"),
     LINEARITHMIC("O(NlogN)"),
     QUADRATIC("O(N^2)"),

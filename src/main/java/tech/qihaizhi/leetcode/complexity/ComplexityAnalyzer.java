@@ -29,7 +29,7 @@ public final class ComplexityAnalyzer {
     private static final int TRIAL_ROUNDS = 3;
     private static final long TARGET_BATCH_NANOS = 5_000_000L;
     private static final long SINGLE_RUN_BUDGET_NANOS = 100_000_000L;
-    private static final int MAX_ROUNDS = 1 << 12;
+    private static final int MAX_ROUNDS = 1 << 20;
 
     /**
      * 防止 JIT 把被测调用当作死代码消除。
@@ -41,14 +41,25 @@ public final class ComplexityAnalyzer {
 
     public static <T> ComplexityResult analyze(String name, IntFunction<T> inputFactory,
                                                ToLongFunction<T> algorithm) {
-        return analyze(name, DEFAULT_MIN_SIZE, DEFAULT_MAX_SIZE, inputFactory, algorithm);
+        return analyze(name, doublingSizes(DEFAULT_MIN_SIZE, DEFAULT_MAX_SIZE), inputFactory, algorithm);
     }
 
     public static <T> ComplexityResult analyze(String name, int minSize, int maxSize,
                                                IntFunction<T> inputFactory,
                                                ToLongFunction<T> algorithm) {
+        return analyze(name, doublingSizes(minSize, maxSize), inputFactory, algorithm);
+    }
+
+    /**
+     * 使用自定义的规模序列。
+     * 指数级算法无法按翻倍递增采样（规模翻一倍，耗时连乘），需要用这种方式指定，
+     * 例如 {@code {10, 12, 14, 16, 18, 20}}。
+     */
+    public static <T> ComplexityResult analyze(String name, int[] sizes,
+                                               IntFunction<T> inputFactory,
+                                               ToLongFunction<T> algorithm) {
         List<ComplexityResult.Sample> samples = new ArrayList<>();
-        for (int size = minSize; size <= maxSize; size <<= 1) {
+        for (int size : sizes) {
             T input = inputFactory.apply(size);
             long nanosPerRun = measure(input, algorithm);
             samples.add(new ComplexityResult.Sample(size, nanosPerRun));
@@ -62,6 +73,14 @@ public final class ComplexityAnalyzer {
         }
         double exponent = fitExponent(samples);
         return new ComplexityResult(name, classify(exponent, samples), exponent, List.copyOf(samples));
+    }
+
+    private static int[] doublingSizes(int minSize, int maxSize) {
+        List<Integer> sizes = new ArrayList<>();
+        for (int size = minSize; size <= maxSize; size <<= 1) {
+            sizes.add(size);
+        }
+        return sizes.stream().mapToInt(Integer::intValue).toArray();
     }
 
     static long sinkValue() {
@@ -132,19 +151,23 @@ public final class ComplexityAnalyzer {
     }
 
     private static Complexity classify(double exponent, List<ComplexityResult.Sample> samples) {
-        if (exponent < 0.2) {
-            ComplexityResult.Sample first = samples.get(0);
-            ComplexityResult.Sample last = samples.get(samples.size() - 1);
-            double growth = (double) last.nanosPerRun() / first.nanosPerRun();
-            return growth < 1.5 ? Complexity.CONSTANT : Complexity.LOGARITHMIC;
+        ComplexityResult.Sample first = samples.get(0);
+        ComplexityResult.Sample last = samples.get(samples.size() - 1);
+        // 耗时几十纳秒时拟合指数完全被噪声支配，改用首末规模的实际增长比判定更稳
+        double growth = (double) last.nanosPerRun() / Math.max(first.nanosPerRun(), 1L);
+        if (growth < 1.4) {
+            return Complexity.CONSTANT;
         }
-        if (exponent < 0.65) {
+        if (exponent < 0.35) {
             return Complexity.LOGARITHMIC;
         }
-        if (exponent < 1.08) {
+        if (exponent < 0.68) {
+            return Complexity.SQUARE_ROOT;
+        }
+        if (exponent < 1.15) {
             return Complexity.LINEAR;
         }
-        if (exponent < 1.55) {
+        if (exponent < 1.70) {
             return Complexity.LINEARITHMIC;
         }
         if (exponent < 2.55) {
